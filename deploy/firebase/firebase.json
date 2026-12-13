@@ -1,0 +1,12 @@
+{
+  "hosting": {
+    "public": "static",
+    "ignore": ["firebase.json", "**/.*"],
+    "rewrites": [
+      {
+        "source": "**",
+        "run": { "serviceId": "xtream-panel", "region": "us-central1" }
+      }
+    ]
+  }
+}

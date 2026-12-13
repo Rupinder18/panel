@@ -1,0 +1,14 @@
+{
+  "name": "xtream-panel",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Xtream Codes compatible IPTV test panel with admin UI and activity tracking",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "build": "sh scripts/build.sh"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

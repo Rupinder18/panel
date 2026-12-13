@@ -1,0 +1,8 @@
+.env
+serviceAccountKey.json
+*firebase-adminsdk*.json
+data/
+media/
+dist/
+node_modules/
+*.log

@@ -1,0 +1,6 @@
+data
+media
+dist
+.env
+node_modules
+*.log

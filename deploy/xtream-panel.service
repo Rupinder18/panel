@@ -1,0 +1,28 @@
+# systemd unit. Install:
+#   sudo cp deploy/xtream-panel.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now xtream-panel
+# Assumes the app is in /opt/xtream-panel, owned by the "xtream" user, with settings in /opt/xtream-panel/.env
+
+[Unit]
+Description=Xtream Panel
+After=network.target
+
+[Service]
+Type=simple
+User=xtream
+Group=xtream
+WorkingDirectory=/opt/xtream-panel
+ExecStart=/usr/bin/env node server.js
+Restart=on-failure
+RestartSec=3
+Environment=NODE_ENV=production
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/xtream-panel/data /opt/xtream-panel/media
+
+[Install]
+WantedBy=multi-user.target

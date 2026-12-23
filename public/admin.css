@@ -300,6 +300,10 @@ dialog form { display: flex; flex-direction: column; max-height: 90vh; }
 .with-preview { display: flex; gap: 10px; align-items: center; }
 .with-preview .media { width: 42px; height: 42px; border-radius: 10px; }
 .form-error { grid-column: 1 / -1; color: #ff9db0; font-size: 13px; min-height: 1em; }
+.dlg-tabs { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.dlg-panel { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 16px 16px; }
+.dlg-panel.hidden { display: none; }
+.json-box { min-height: 240px; font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
 #confirm { width: min(440px, 92vw); }
 #confirm .dlg-body { display: block; color: var(--muted); }
 #confirm .dlg-body b { color: var(--text); }
@@ -328,5 +332,5 @@ dialog form { display: flex; flex-direction: column; max-height: 90vh; }
   .nav-item { justify-content: center; }
   .topbar, main { padding-left: 20px; padding-right: 20px; }
   .search input { width: 180px; }
-  .dlg-body { grid-template-columns: 1fr; }
+  .dlg-body, .dlg-panel { grid-template-columns: 1fr; }
 }

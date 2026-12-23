@@ -84,8 +84,9 @@ const FORMS = {
     { key: 'rating', label: 'Rating (0–10)', type: 'number', step: '0.1' },
     { key: 'director', label: 'Director' },
     { key: 'releasedate', label: 'Release date', type: 'date' },
+    { key: 'tmdb_id', label: 'TMDB ID', hint: 'e.g. 1003596' },
+    { key: 'youtube_trailer', label: 'YouTube trailer ID' },
     { key: 'cast', label: 'Cast', full: true },
-    { key: 'youtube_trailer', label: 'YouTube trailer ID', full: true },
   ],
   series: [
     { key: 'name', label: 'Series name', required: true },
@@ -626,11 +627,11 @@ const itemActions = (kind, id) =>
    <button class="small danger icon" data-action="delete" data-kind="${kind}" data-id="${id}" title="Delete">${icon('trash', 14)}</button>`;
 
 function renderMovies() {
-  const movies = state.movies.filter((item) => inCategory(item, 'movies') && matches(item.name, item.genre, item.director));
+  const movies = state.movies.filter((item) => inCategory(item, 'movies') && matches(item.name, item.genre, item.director, item.tmdb_id));
   const cards = movies.map((movie) => posterCard({
     image: movie.stream_icon,
     title: movie.name,
-    meta: `${esc(categoryName(movie.category_id))}${movie.releasedate ? ` · ${esc(movie.releasedate.slice(0, 4))}` : ''}`,
+    meta: [categoryName(movie.category_id), movie.releasedate ? movie.releasedate.slice(0, 4) : '', movie.tmdb_id ? `TMDB ${movie.tmdb_id}` : ''].filter(Boolean).map(esc).join(' · '),
     rating: movie.rating,
     format: formatOf(movie.source, movie.container_extension),
     watchers: watchersOf('movie', movie.id),
@@ -792,16 +793,180 @@ function collectForm(fields) {
   return values;
 }
 
-function openForm(title, fields, record, onSave) {
+function formatDurationSecs(totalSeconds) {
+  const secs = Math.floor(Number(totalSeconds) || 0);
+  if (secs <= 0) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(Math.floor(secs / 3600))}:${pad(Math.floor((secs % 3600) / 60))}:${pad(secs % 60)}`;
+}
+
+function parseMovieJson(rawText, selectedCategoryId) {
+  const trimmed = String(rawText || '').trim();
+  if (!trimmed) throw new Error('Please paste movie JSON or choose a .json file.');
+
+  let root;
+  try {
+    root = JSON.parse(trimmed);
+  } catch (firstError) {
+    if (/^['"]?message['"]?\s*:/.test(trimmed)) {
+      try {
+        root = JSON.parse(`{${trimmed.replace(/,\s*$/, '')}}`);
+      } catch {
+        throw new Error(`Invalid JSON: ${firstError.message}`);
+      }
+    } else {
+      throw new Error(`Invalid JSON: ${firstError.message}`);
+    }
+  }
+
+  if (!root || typeof root !== 'object' || Array.isArray(root)) {
+    throw new Error('JSON must be an object.');
+  }
+
+  const payload = root.message && typeof root.message === 'object' ? root.message : root;
+  const info = payload.info && typeof payload.info === 'object' ? payload.info : {};
+  const movieData = payload.movie_data && typeof payload.movie_data === 'object' ? payload.movie_data : {};
+
+  const name = String(info.name || info.o_name || movieData.name || payload.name || '').trim();
+  const source = String(payload.streamUrl || payload.stream_url || payload.source || movieData.direct_source || '').trim();
+  if (!name) throw new Error('Could not find movie name (info.name or movie_data.name) in JSON.');
+  if (!source) throw new Error('Could not find streamUrl or source in JSON.');
+
+  const tmdbFromUrl = /themoviedb\.org\/movie\/(\d+)/i.exec(String(info.kinopoisk_url || ''))?.[1] || '';
+  const tmdb_id = String(info.tmdb_id ?? payload.tmdb_id ?? tmdbFromUrl).trim();
+
+  const backdropRaw = Array.isArray(info.backdrop_path) ? info.backdrop_path[0] : info.backdrop_path;
+  const backdrop = String(backdropRaw || payload.backdrop || '').trim();
+
+  let duration = String(info.duration || payload.duration || '').trim();
+  if (!duration) {
+    const secs = Number(info.duration_secs || info.runtime) || (Number(info.episode_run_time) || 0) * 60;
+    duration = formatDurationSecs(secs);
+  }
+
+  let category_id = selectedCategoryId || '';
+  if (!category_id) {
+    const jsonCatId = Number(movieData.category_id ?? movieData.category_ids?.[0] ?? payload.category_id);
+    const exists = Number.isFinite(jsonCatId) && state.categories.some((cat) => cat.type === 'movie' && cat.id === jsonCatId);
+    category_id = exists ? String(jsonCatId) : '';
+  }
+
+  return {
+    name,
+    category_id,
+    source,
+    container_extension: String(movieData.container_extension || payload.container_extension || '').trim(),
+    duration,
+    stream_icon: String(info.movie_image || info.cover_big || payload.stream_icon || '').trim(),
+    backdrop,
+    plot: String(info.plot || info.description || payload.plot || '').trim(),
+    genre: String(info.genre || payload.genre || '').trim(),
+    rating: info.rating !== undefined && info.rating !== null ? String(info.rating) : (payload.rating ?? ''),
+    director: String(info.director || payload.director || '').trim(),
+    releasedate: String(info.releasedate || payload.releasedate || '').trim(),
+    tmdb_id,
+    youtube_trailer: String(info.youtube_trailer || payload.youtube_trailer || '').trim(),
+    cast: String(info.cast || info.actors || payload.cast || '').trim(),
+  };
+}
+
+function fillFormValues(fields, values) {
+  for (const field of fields) {
+    const input = document.getElementById(`f-${field.key}`);
+    if (!input || !(field.key in values)) continue;
+    if (field.type === 'checkbox') input.checked = Boolean(values[field.key]);
+    else if (field.type === 'datetime') input.value = toLocalInput(values[field.key]);
+    else input.value = values[field.key] ?? '';
+    if (field.image) {
+      const preview = document.getElementById(`f-${field.key}-preview`);
+      if (preview) preview.innerHTML = input.value ? `<img src="${esc(input.value)}" alt="" onerror="this.remove()">` : '';
+    }
+  }
+}
+
+function openForm(title, fields, record, onSave, options = {}) {
   const modal = $('#modal');
+  const allowJson = Boolean(options.movieJson);
+  let mode = 'form';
+
   $('#modal-title').textContent = title;
-  $('#modal-body').innerHTML = fields.map((field) => fieldHtml(field, record[field.key])).join('') + '<div class="form-error" id="form-error"></div>';
+
+  if (!allowJson) {
+    $('#modal-body').innerHTML = fields.map((field) => fieldHtml(field, record[field.key])).join('') + '<div class="form-error" id="form-error"></div>';
+  } else {
+    const catOptions = state.categories.filter((cat) => cat.type === 'movie')
+      .map((cat) => `<option value="${cat.id}" ${cat.id === record.category_id ? 'selected' : ''}>${esc(cat.name)}</option>`).join('');
+    $('#modal-body').innerHTML = `
+      <div class="dlg-tabs">
+        <div class="segmented">
+          <button type="button" class="active" data-mode="form">Form</button>
+          <button type="button" data-mode="json">Paste JSON</button>
+        </div>
+        <span class="hint">Choose Form or paste Xtream/TMDB movie JSON</span>
+      </div>
+      <div class="dlg-panel" id="panel-form">
+        ${fields.map((field) => fieldHtml(field, record[field.key])).join('')}
+      </div>
+      <div class="dlg-panel hidden" id="panel-json">
+        <div class="field full">
+          <label for="json-category_id">Category</label>
+          <select id="json-category_id"><option value="">— Auto from JSON (if matched) / None —</option>${catOptions}</select>
+        </div>
+        <div class="field full">
+          <div class="row" style="justify-content:space-between">
+            <label for="movie-json-input">Movie JSON <span style="color:var(--red)">*</span></label>
+            <div class="row" style="gap:8px">
+              <input type="file" id="movie-json-file" accept=".json,application/json" hidden>
+              <button type="button" class="small" id="btn-load-json-file">Load .json file</button>
+              <button type="button" class="small" id="btn-fill-from-json">Preview in Form</button>
+            </div>
+          </div>
+          <textarea id="movie-json-input" class="json-box" placeholder='{\n  "message": {\n    "info": { "tmdb_id": "1003596", "name": "..." },\n    "movie_data": { "container_extension": "mp4" },\n    "streamUrl": "http://..."\n  }\n}'></textarea>
+          <span class="hint">Paste JSON containing info, movie_data and streamUrl, then click Save.</span>
+        </div>
+      </div>
+      <div class="form-error" id="form-error"></div>`;
+
+    const setMode = (nextMode) => {
+      mode = nextMode;
+      $('#form-error').textContent = '';
+      modal.querySelectorAll('[data-mode]').forEach((btn) => btn.classList.toggle('active', btn.dataset.mode === nextMode));
+      $('#panel-form').classList.toggle('hidden', nextMode !== 'form');
+      $('#panel-json').classList.toggle('hidden', nextMode !== 'json');
+      if (nextMode === 'json') $('#movie-json-input').focus();
+    };
+
+    modal.querySelectorAll('[data-mode]').forEach((btn) => {
+      btn.onclick = () => setMode(btn.dataset.mode);
+    });
+    $('#btn-load-json-file').onclick = () => $('#movie-json-file').click();
+    $('#movie-json-file').onchange = async (event) => {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      $('#movie-json-input').value = await file.text();
+      $('#form-error').textContent = '';
+    };
+    $('#btn-fill-from-json').onclick = () => {
+      try {
+        const parsed = parseMovieJson($('#movie-json-input').value, $('#json-category_id').value);
+        fillFormValues(fields, parsed);
+        setMode('form');
+      } catch (error) {
+        $('#form-error').textContent = error.message;
+      }
+    };
+  }
+
   $('#modal-form').onsubmit = async (event) => {
     event.preventDefault();
     const submit = $('#modal-submit');
     submit.disabled = true;
+    $('#form-error').textContent = '';
     try {
-      await onSave(collectForm(fields));
+      const values = mode === 'json'
+        ? parseMovieJson($('#movie-json-input').value, $('#json-category_id').value)
+        : collectForm(fields);
+      await onSave(values);
       modal.close();
       await refresh();
     } catch (error) {
@@ -856,11 +1021,13 @@ async function handleAction(target) {
   switch (action) {
     case 'new':
       return openForm(`New ${SINGULAR[kind]}`, FORMS[kind], NEW_DEFAULTS[kind]?.() || {},
-        (values) => api('POST', collectionPath(kind), values).then(() => toast(`${SINGULAR[kind][0].toUpperCase()}${SINGULAR[kind].slice(1)} created`)));
+        (values) => api('POST', collectionPath(kind), values).then(() => toast(`${SINGULAR[kind][0].toUpperCase()}${SINGULAR[kind].slice(1)} created`)),
+        { movieJson: kind === 'movies' });
     case 'edit': {
       const title = kind === 'categories' ? 'Rename category' : `Edit ${SINGULAR[kind]}`;
       return openForm(title, FORMS[kind], findRecord(kind, id),
-        (values) => api('PUT', `${collectionPath(kind)}/${id}`, values).then(() => toast('Changes saved')));
+        (values) => api('PUT', `${collectionPath(kind)}/${id}`, values).then(() => toast('Changes saved')),
+        { movieJson: kind === 'movies' });
     }
     case 'delete': {
       const record = findRecord(kind, id);
